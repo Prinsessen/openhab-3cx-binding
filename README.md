@@ -199,7 +199,7 @@ Extensions can also be auto-discovered — go to **Settings → Things → 3CX P
 | `recentMissedCallsJson`| String   | JSON array of recent missed calls                    |
 | `trunkStatus`          | String   | SIP trunk status summary                             |
 | `recordingUrl`         | String   | URL to the last call recording                       |
-| `systemStatus`         | String   | PBX connection status: `ONLINE`, `OFFLINE`           |
+| `systemStatus`         | String   | PBX connection status: `ONLINE`, `ERROR` (answers a REFRESH; `ONLINE` repeated every 5 min) |
 | `makeCall`             | String   | Send a command to initiate a SIP call (destination number) |
 | `alarmCall`            | String   | Trigger alarm call with audio + DTMF confirmation (see below) |
 | `alarmCallResult`      | String   | Result of last alarm call: `CONFIRMED`, `NO_ANSWER`, `FAILED` |
@@ -562,11 +562,13 @@ end
 
 ## Caller ID Resolution
 
-For inbound calls via SIP trunks, 3CX's `ActiveCalls` API sometimes returns only the **DID number** (the trunk's own number) instead of the real external caller number. The binding resolves this automatically:
+For inbound calls via SIP trunks, `ActiveCalls` names the caller in the trunk string's parentheses (e.g. `"10002 1TEL.DK Trunk (12345678)"` → `12345678`):
 
-1. When a new inbound trunk call is detected, the binding queries `CallHistoryView` via OData to look up the `SrcCallerNumber` field
-2. If found, the resolved external number is used instead of the DID
-3. Falls back to extracting the number from the trunk name parentheses (e.g., `"1TEL.DK Trunk (12345678)"` → `12345678`)
+1. The number in the parentheses is the caller, and it is used as it is
+2. Only when the trunk string carries no number does the binding query `CallHistoryView` via OData for the newest `SrcCallerNumber` on that trunk
+3. If that finds nothing either, the trunk's own number is shown
+
+Until 1.1.1 the history was asked first. While a call is ringing, its newest entry on the trunk can still be the previous call, so the binding sometimes showed the last caller's number.
 
 ### Caller Number Lifecycle
 

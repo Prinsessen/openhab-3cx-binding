@@ -4,11 +4,16 @@
 | type | binding |
 | author | Nanna Agesen |
 | version range | \[5.0.0;6.0.0) |
-| download | [org.openhab.binding.pbx3cx-1.1.1.jar](https://github.com/Prinsessen/openhab-3cx-binding/releases/download/v1.1.1/org.openhab.binding.pbx3cx-1.1.1.jar) |
+| download | [org.openhab.binding.pbx3cx-1.1.2.jar](https://github.com/Prinsessen/openhab-3cx-binding/releases/download/v1.1.2/org.openhab.binding.pbx3cx-1.1.2.jar) |
 
 # 3CX PBX Binding
 
 A comprehensive openHAB binding for **3CX PBX V20** that provides real-time call monitoring, extension presence tracking, ring group/queue management, SIP alarm calls, and a live HTML dashboard — all via the 3CX xAPI (REST + JWT).
+
+## What is new in 1.1.2
+
+* **The right caller on inbound trunk calls.** The binding preferred the newest `CallHistoryView` entry on the trunk over the number in `ActiveCalls`, and while a call is ringing that entry can still be the previous call - so `callerNumber` could show the last caller. The number in the trunk string's parentheses now wins; the history is asked only when there is none.
+* **`systemStatus` no longer sticks** on a value restored from before a restart: the channel answers a REFRESH, and a successful poll repeats `ONLINE` every 5 minutes.
 
 ## What is new in 1.1.1
 
@@ -28,7 +33,7 @@ A comprehensive openHAB binding for **3CX PBX V20** that provides real-time call
 * **Ring groups & queues** — Member lists, strategy display, waiting caller counts
 * **Missed & total call tracking** — Automatic daily counters with midnight reset and file-based persistence
 * **Call history** — Recent calls and missed calls stored as JSON (configurable size), survives restarts
-* **Caller ID resolution** — Queries `CallHistoryView` OData endpoint for real external caller number (3CX ActiveCalls sometimes shows DID instead of caller)
+* **Caller ID resolution** — The caller's number from the trunk string in `ActiveCalls`; `CallHistoryView` (OData) only when the trunk string carries no number
 * **Live HTML dashboard** — Beautiful real-time dashboard with 2-second refresh, embeddable in sitemaps via Webview
 * **SIP alarm calls** — Native baresip SIP client for outbound calls with WAV audio playback + DTMF confirmation
 * **Alert types** — Towing/unplug alerts (or any type with its own WAV file) with multi-number sequential retry
@@ -203,7 +208,7 @@ Requires `sudo apt install baresip` and SIP credentials configured on the bridge
 
 ## Resources
 
-* **Download JAR (v1.1.1):** [org.openhab.binding.pbx3cx-1.1.1.jar](https://github.com/Prinsessen/openhab-3cx-binding/releases/download/v1.1.1/org.openhab.binding.pbx3cx-1.1.1.jar) (71.9 KB)
+* **Download JAR (v1.1.2):** [org.openhab.binding.pbx3cx-1.1.2.jar](https://github.com/Prinsessen/openhab-3cx-binding/releases/download/v1.1.2/org.openhab.binding.pbx3cx-1.1.2.jar) (72.5 KB)
 * **Install:** copy the JAR into the openHAB `addons` folder (`/usr/share/openhab/addons/` on apt installs, `$OPENHAB_HOME/addons/` otherwise); it is picked up without a restart. Remove an older 3CX JAR first.
 * **Source Code:** [github.com/Prinsessen/openhab-3cx-binding](https://github.com/Prinsessen/openhab-3cx-binding)
 * **Full Documentation:** [README.md](https://github.com/Prinsessen/openhab-3cx-binding/blob/main/README.md)

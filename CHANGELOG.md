@@ -4,6 +4,24 @@ All notable changes to the 3CX PBX Binding are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [1.1.2] - 2026-12-20
+
+### Fixed
+- **The wrong caller on an inbound trunk call.** For every trunk call the binding asked `CallHistoryView` for the
+  newest call on that trunk and preferred its number over the one in `ActiveCalls`. While a call is still ringing,
+  that newest history entry can be the PREVIOUS call, so `callerNumber` (and the rules that act on it) got the last
+  caller's number (seen 2026-12-10 and 2026-12-15). `ActiveCalls` carries the caller in the trunk string's
+  parentheses (`10002 Provider Trunk (12345678)`), and that number is now used. `CallHistoryView` is asked only when
+  there is no number in the parentheses. This also stops one history query per active trunk call on every poll.
+- **`systemStatus` stuck on an old value.** It was sent once, at connect, and again only on a change. An item that
+  was not there at that moment (openHAB starting, an items reload) kept the value restored from before - `ERROR`
+  for a bridge that had been ONLINE for hours. The channel now answers a REFRESH (sent when it is linked), and a
+  successful poll repeats `ONLINE` every 5 minutes.
+
+### Added
+- `Pbx3cxCallerNumberTest` (fails on 1.1.1: the number in `ActiveCalls` wins and the history is not asked) and
+  `Pbx3cxSystemStatusTest` (fails on 1.1.1: REFRESH on `systemStatus` answers `ONLINE` / `ERROR`).
+
 ## [1.1.1] - 2026-11-26
 
 ### Removed

@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -51,6 +52,7 @@ import org.openhab.core.thing.binding.BaseBridgeHandler;
 import org.openhab.core.thing.binding.ThingHandler;
 import org.openhab.core.thing.binding.ThingHandlerService;
 import org.openhab.core.types.Command;
+import org.openhab.core.types.RefreshType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -102,6 +104,10 @@ public class Pbx3cxServerHandler extends BaseBridgeHandler {
     private int missedCountToday = 0;
     private int totalCallsToday = 0;
     private int consecutiveErrors = 0;
+    /** The last text sent on systemStatus and when, so a successful poll can say it again (see publishSystemStatus). */
+    private @Nullable String systemStatus;
+    private long systemStatusSentAt;
+    static final long SYSTEM_STATUS_REPEAT_MS = 5 * 60 * 1000L;
     /** While polls keep failing, one warning per this many (150 x 2 s = 5 min at the default interval). */
     private static final int STILL_FAILING_EVERY = 150;
 
@@ -164,7 +170,7 @@ public class Pbx3cxServerHandler extends BaseBridgeHandler {
         }
 
         updateStatus(ThingStatus.ONLINE);
-        updateState(CHANNEL_SYSTEM_STATUS, new StringType("ONLINE"));
+        publishSystemStatus("ONLINE");
         consecutiveErrors = 0;
 
         // Read history limits from config
@@ -238,7 +244,19 @@ public class Pbx3cxServerHandler extends BaseBridgeHandler {
 
     @Override
     public void handleCommand(ChannelUID channelUID, Command command) {
-        if (command instanceof org.openhab.core.types.RefreshType) {
+        if (command instanceof RefreshType) {
+            if (CHANNEL_SYSTEM_STATUS.equals(channelUID.getId())) {
+                // 2026-12-17: the status was sent once, at connect, before the item existed, and the item kept
+                // the ERROR restored from before the restart. A linked channel is refreshed - answer it.
+                String text = systemStatus;
+                if (text == null) {
+                    ThingStatus ts = getThing().getStatus();
+                    text = ts == ThingStatus.ONLINE ? "ONLINE" : ts == ThingStatus.OFFLINE ? "ERROR" : null;
+                }
+                if (text != null) {
+                    publishSystemStatus(text);
+                }
+            }
             return;
         }
         switch (channelUID.getId()) {
@@ -278,7 +296,7 @@ public class Pbx3cxServerHandler extends BaseBridgeHandler {
                 logger.warn("3CX poll errors persisting: {}", e.getMessage());
                 updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
                         "Poll errors: " + e.getMessage());
-                updateState(CHANNEL_SYSTEM_STATUS, new StringType("ERROR"));
+                publishSystemStatus("ERROR");
             } else if (consecutiveErrors % STILL_FAILING_EVERY == 0) {
                 // the one warning above was all an outage of 2026-11-03 left in the log for 16 min
                 logger.warn("3CX still unreachable after {} polls: {}", consecutiveErrors, e.getMessage());
@@ -324,21 +342,15 @@ public class Pbx3cxServerHandler extends BaseBridgeHandler {
                 logger.info("NEW CALL [{}]: {} ({}) → {} ({}) [{}]", direction, caller.getExtension(), caller.getName(),
                         callee.getExtension(), callee.getName(), status);
 
-                // For inbound trunk calls, resolve the real external caller number
-                // from CallHistoryView (ActiveCalls only shows DID, not caller).
+                // For inbound trunk calls, the caller is the number in the trunk string's parentheses;
+                // CallHistoryView only when there is none (trunkCallerNumber).
                 // IMPORTANT: Resolve BEFORE updating CHANNEL_CALL_STATE, because
                 // rules trigger on state change and read CHANNEL_CALLER_NUMBER immediately.
                 String callerNumber;
                 String callerName;
                 if (caller.isTrunk()) {
-                    Pbx3cxApiClient client = this.apiClient;
-                    String resolved = client != null ? client.resolveExternalCallerNumber(caller.getExtension()) : null;
-                    callerNumber = resolved != null ? resolved : caller.getExternalNumber();
+                    callerNumber = trunkCallerNumber(caller, () -> historyCallerNumber(caller));
                     callerName = caller.getProviderName();
-                    if (resolved != null) {
-                        logger.info("CALLER ID RESOLVED: trunk {} → external caller {}", caller.getExtension(),
-                                resolved);
-                    }
                 } else {
                     callerNumber = caller.getExtension();
                     callerName = caller.getName();
@@ -417,9 +429,7 @@ public class Pbx3cxServerHandler extends BaseBridgeHandler {
                 // Resolve display names for caller and callee
                 String callerNum;
                 if (caller.isTrunk()) {
-                    Pbx3cxApiClient client = this.apiClient;
-                    String resolved = client != null ? client.resolveExternalCallerNumber(caller.getExtension()) : null;
-                    callerNum = resolved != null ? resolved : caller.getExternalNumber();
+                    callerNum = trunkCallerNumber(caller, () -> historyCallerNumber(caller));
                 } else {
                     callerNum = caller.getExtension();
                 }
@@ -537,9 +547,7 @@ public class Pbx3cxServerHandler extends BaseBridgeHandler {
             // Resolve real external caller number for trunk calls
             String jsonCallerNumber;
             if (caller.isTrunk()) {
-                Pbx3cxApiClient client = this.apiClient;
-                String resolved = client != null ? client.resolveExternalCallerNumber(caller.getExtension()) : null;
-                jsonCallerNumber = resolved != null ? resolved : caller.getExternalNumber();
+                jsonCallerNumber = trunkCallerNumber(caller, () -> historyCallerNumber(caller));
             } else {
                 jsonCallerNumber = caller.getExtension();
             }
@@ -575,8 +583,42 @@ public class Pbx3cxServerHandler extends BaseBridgeHandler {
         // Re-mark ONLINE if we recovered from errors
         if (getThing().getStatus() != ThingStatus.ONLINE && consecutiveErrors == 0) {
             updateStatus(ThingStatus.ONLINE);
-            updateState(CHANNEL_SYSTEM_STATUS, new StringType("ONLINE"));
+            publishSystemStatus("ONLINE");
+        } else if (System.currentTimeMillis() - systemStatusSentAt >= SYSTEM_STATUS_REPEAT_MS) {
+            // say it again now and then: an item that missed the one update (restart, items reload) catches up
+            publishSystemStatus("ONLINE");
         }
+    }
+
+    private void publishSystemStatus(String text) {
+        systemStatus = text;
+        systemStatusSentAt = System.currentTimeMillis();
+        updateState(CHANNEL_SYSTEM_STATUS, new StringType(text));
+    }
+
+    /**
+     * The external caller of an inbound trunk call. ActiveCalls carries the caller in the trunk string's last
+     * parentheses ({@code 10002 1TEL.DK Trunk (23456789)}, {@code 10001 GOIP GSM (+4512345678)}); that is the
+     * answer. CallHistoryView is asked only when there is no number there: its newest segment on the trunk can
+     * still be the previous call (2026-12-10 11:27 and 2026-12-15 09:53 showed the previous caller).
+     */
+    static String trunkCallerNumber(CallerInfo caller, Supplier<@Nullable String> history) {
+        String inCall = caller.getExternalNumber();
+        if (!inCall.equals(caller.getExtension())) {
+            return inCall;
+        }
+        String resolved = history.get();
+        return resolved != null && !resolved.isBlank() ? resolved : inCall;
+    }
+
+    private @Nullable String historyCallerNumber(CallerInfo caller) {
+        Pbx3cxApiClient client = this.apiClient;
+        String resolved = client != null ? client.resolveExternalCallerNumber(caller.getExtension()) : null;
+        if (resolved != null) {
+            logger.info("CALLER ID RESOLVED: trunk {} has no number in ActiveCalls, history says {}",
+                    caller.getExtension(), resolved);
+        }
+        return resolved;
     }
 
     // ─── Call History Persistence ──────────────────────────────────────────
